@@ -228,6 +228,8 @@ function withForecastTab(source){
 
 
  const userTitle=id=>id==='heeseok'?'희석':'영선';
+ const YOUNGSUN_ENROLLMENT_VERSION='youngsun-enroll-20261224-v2';
+ const mustEnroll=person=>person==='youngsun'?(state.emailRecovery?.youngsun?.enrollmentVersion!==YOUNGSUN_ENROLLMENT_VERSION):!state.emailRecovery?.[person]?.verified;
  async function createPinHash(pin){
   const salt=crypto.getRandomValues(new Uint8Array(16));
   const material=await crypto.subtle.importKey('raw',encoder.encode(pin),'PBKDF2',false,['deriveBits']);
@@ -267,7 +269,7 @@ function withForecastTab(source){
   const pin=byId('profilePin').value;byId('profilePin').value='';
   try{
    if(!await checkPin(pinTarget,pin)){pinAttempts++;if(pinAttempts>=5){pinBlockedUntil=Date.now()+30000;pinAttempts=0;}byId('profileError').textContent='비밀번호가 틀렸습니다.';return;}
-   pinAttempts=0;pinBlockedUntil=0;activeUser=pinTarget;state.activeUser=activeUser;await save();if(state.tempPins?.[activeUser]){showProfileGate(activeUser,'change');byId('profileIntro').textContent='임시 비밀번호로 접속했습니다. 새 비밀번호를 설정해야 이용할 수 있습니다.';}else if(!state.emailRecovery?.[activeUser]?.verified){showProfileGate(activeUser,'setup');}else mount();
+   pinAttempts=0;pinBlockedUntil=0;activeUser=pinTarget;state.activeUser=activeUser;await save();if(state.tempPins?.[activeUser]){showProfileGate(activeUser,'change');byId('profileIntro').textContent='임시 비밀번호로 접속했습니다. 새 비밀번호를 설정해야 이용할 수 있습니다.';}else if(mustEnroll(activeUser)){showProfileGate(activeUser,'setup');}else mount();
   }catch(err){byId('profileError').textContent='비밀번호 확인 실패';}
  });
  byId('profileChangeForm').addEventListener('submit',async e=>{
@@ -342,7 +344,7 @@ function withForecastTab(source){
    const updated=await createPinHash(next);
    state.pinVerifiers[pinTarget]=updated;
    state.emailRecovery=state.emailRecovery||{};
-   state.emailRecovery[pinTarget]={email:emailState.setup.email,verified:true,verifiedAt:new Date().toISOString()};
+   state.emailRecovery[pinTarget]={email:emailState.setup.email,verified:true,verifiedAt:new Date().toISOString(),enrollmentVersion:pinTarget==='youngsun'?YOUNGSUN_ENROLLMENT_VERSION:'heeseok-original'};
    activeUser=pinTarget;state.activeUser=activeUser;
    await save();emailState.setup.verified=false;mount();
   }catch(e){msg.textContent=e.message;}
