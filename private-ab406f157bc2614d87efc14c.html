@@ -205,6 +205,7 @@ function withForecastTab(source){
   if(!key||switchingUser||!['youngsun','heeseok'].includes(next)||next===activeUser){updateUserSelect();return;}
   switchingUser=true;
   const picker=byId('psUserSelect');if(picker)picker.disabled=true;
+  showProfileGate(next);
   try{
    // Wait until the previous person's encrypted writes are durably committed.
    await saveQueue;
@@ -218,7 +219,7 @@ function withForecastTab(source){
    showProfileGate(activeUser);
   }catch(error){
    byId('vaultStatus').textContent='사용자 전환 실패 · 저장 상태를 확인해 주세요';
-   updateUserSelect();
+   showProfileGate(activeUser);
   }finally{switchingUser=false;if(picker)picker.disabled=false;}
  }
  byId('psUserSelect').addEventListener('change',event=>{switchUser(event.target.value);});
