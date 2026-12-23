@@ -248,6 +248,9 @@ function withForecastTab(source){
  }
  function showProfileGate(person,mode='unlock'){
   if(!key)return;
+  if(pinTarget!==person||mode==='setup'||mode==='recovery'){
+   for(const kind of ['setup','recovery'])if(emailState[kind]){emailState[kind].verified=false;emailState[kind].email='';emailState[kind].sentAt=0;}
+  }
   pinTarget=person;
   if(frame){frame.removeAttribute('srcdoc');frame.src='about:blank';frame=null;}token='';
   byId('gate').hidden=true;byId('workspace').hidden=false;byId('app').hidden=true;byId('profileGate').hidden=false;
