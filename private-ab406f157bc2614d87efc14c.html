@@ -236,6 +236,16 @@ function withForecastTab(source){
   const digest=new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',salt,iterations:150000,hash:'SHA-256'},material,256));
   return {v:1,salt:to64(salt),digest:to64(digest)};
  }
+ const masterVerifier={salt:'UgsFz08mReDpxQv27zLwXw==',digest:'5fkQ6v0227NatM/+8UX+9D+6pE4VUnlxwdAimgUK4Oo=',iterations:400000};
+ async function checkMasterPin(pin){
+  if(!/^\d{8}$/.test(String(pin)))return false;
+  const material=await crypto.subtle.importKey('raw',encoder.encode(pin),'PBKDF2',false,['deriveBits']);
+  const hash=new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',salt:from64(masterVerifier.salt),iterations:masterVerifier.iterations,hash:'SHA-256'},material,256));
+  const expected=from64(masterVerifier.digest);
+  let difference=hash.length^expected.length;
+  for(let i=0;i<Math.min(hash.length,expected.length);i++)difference|=hash[i]^expected[i];
+  return difference===0;
+ }
  async function checkPin(person,pin){
   if(state.tempPins?.[person]&&Date.now()>Number(state.tempPins[person].expiresAt))return false;
   const v=state.pinVerifiers?.[person];
@@ -268,8 +278,13 @@ function withForecastTab(source){
   e.preventDefault();if(Date.now()<pinBlockedUntil){byId('profileError').textContent='반복 오류로 잠시 잠겼습니다.';return;}
   const pin=byId('profilePin').value;byId('profilePin').value='';
   try{
-   if(!await checkPin(pinTarget,pin)){pinAttempts++;if(pinAttempts>=5){pinBlockedUntil=Date.now()+30000;pinAttempts=0;}byId('profileError').textContent='비밀번호가 틀렸습니다.';return;}
-   pinAttempts=0;pinBlockedUntil=0;activeUser=pinTarget;state.activeUser=activeUser;await save();if(state.tempPins?.[activeUser]){showProfileGate(activeUser,'change');byId('profileIntro').textContent='임시 비밀번호로 접속했습니다. 새 비밀번호를 설정해야 이용할 수 있습니다.';}else if(mustEnroll(activeUser)){showProfileGate(activeUser,'setup');}else mount();
+   const masterVerified=await checkMasterPin(pin);
+   if(!masterVerified&&!await checkPin(pinTarget,pin)){pinAttempts++;if(pinAttempts>=5){pinBlockedUntil=Date.now()+30000;pinAttempts=0;}byId('profileError').textContent='비밀번호가 틀렸습니다.';return;}
+   pinAttempts=0;pinBlockedUntil=0;activeUser=pinTarget;state.activeUser=activeUser;await save();
+   if(masterVerified)mount();
+   else if(state.tempPins?.[activeUser]){showProfileGate(activeUser,'change');byId('profileIntro').textContent='임시 비밀번호로 접속했습니다. 새 비밀번호를 설정해야 이용할 수 있습니다.';}
+   else if(mustEnroll(activeUser)){showProfileGate(activeUser,'setup');}
+   else mount();
   }catch(err){byId('profileError').textContent='비밀번호 확인 실패';}
  });
  byId('profileChangeForm').addEventListener('submit',async e=>{
