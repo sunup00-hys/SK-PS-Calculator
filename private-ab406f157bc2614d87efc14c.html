@@ -179,20 +179,47 @@ function withForecastTab(source){
   byId('gate').hidden=true;byId('workspace').hidden=false;byId('profileGate').hidden=true;byId('app').hidden=false;updateUserSelect();document.title='PS 계산기 · '+(activeUser==='heeseok'?'희석':'영선');
  }
  const loginDbName='ps-calculator-login-v1';
- function loginKeyStore(action,value){return new Promise((resolve,reject)=>{
+ function loginKeyStore(action,value,slot=config.id){return new Promise((resolve,reject)=>{
   const request=indexedDB.open(loginDbName,1);
   request.onupgradeneeded=()=>request.result.createObjectStore('sessions');request.onerror=()=>reject(request.error);
   request.onsuccess=()=>{const db=request.result,tx=db.transaction('sessions',action==='get'?'readonly':'readwrite'),store=tx.objectStore('sessions');let result;
-   const op=action==='get'?store.get(config.id):action==='put'?store.put(value,config.id):store.delete(config.id);
+   const op=action==='get'?store.get(slot):action==='put'?store.put(value,slot):store.delete(slot);
    op.onsuccess=()=>{result=op.result;};tx.oncomplete=()=>{db.close();resolve(result);};tx.onerror=()=>{db.close();reject(tx.error);};tx.onabort=()=>{db.close();reject(tx.error);};
   };
  });}
+
+ // Persist only a locally authenticated profile marker, not the PIN itself.
+ const profileSessionSlot=()=>config.id+':profile-v1';
+ async function clearProfileSession(){await loginKeyStore('delete',undefined,profileSessionSlot());}
+ async function rememberProfileSession(person,isMaster=false){
+  const verifier=state.pinVerifiers?.[person];
+  const recovery=state.emailRecovery?.[person];
+  const record={v:1,person,master:!!isMaster,verifier:verifier?.digest||null,recovery:recovery?.verifiedAt||null};
+  await loginKeyStore('put',record,profileSessionSlot());
+ }
+ async function resumeProfileSession(){
+  const record=await loginKeyStore('get',undefined,profileSessionSlot());
+  if(!record)return false;
+  const person=state.activeUser;
+  const verifier=state.pinVerifiers?.[person];
+  const recovery=state.emailRecovery?.[person];
+  const valid=record.v===1&&record.person===person&&
+    record.verifier===(verifier?.digest||null)&&
+    record.recovery===(recovery?.verifiedAt||null)&&
+    !state.tempPins?.[person]&&
+    (record.master===true||!mustEnroll(person));
+  if(!valid){await clearProfileSession();return false;}
+  activeUser=person;mount();return true;
+ }
+
  async function openWithKey(candidate){
   const source=await decrypt(config,'ps-app-v1',candidate),existing=localStorage.getItem(keyName);
   if(existing){const envelope=JSON.parse(existing);if(envelope.id!==config.id)throw new Error('vault');const data=await decodeStoredState(envelope,candidate);state={values:cleanValues(data.values),profiles:cleanProfiles(data.profiles),pinVerifiers:data.pinVerifiers&&typeof data.pinVerifiers==='object'?data.pinVerifiers:{},emailRecovery:data.emailRecovery&&typeof data.emailRecovery==='object'?data.emailRecovery:{},tempPins:data.tempPins&&typeof data.tempPins==='object'?data.tempPins:{},activeUser:data.activeUser==='heeseok'?'heeseok':'youngsun',legacyBackups:Array.isArray(data.legacyBackups)?data.legacyBackups:[],referenceRevision:String(data.referenceRevision||'')};}
   else state={values:{},profiles:{},pinVerifiers:{},activeUser:'youngsun',legacyBackups:[],referenceRevision:''};
   activeUser=state.activeUser==='heeseok'?'heeseok':'youngsun';
-  key=candidate;html=source;byId('password').value='';await migrate();await applyReferencePatch();await applyInsurancePatch();await applyVenturePatch();await applyInclusionPatch();await applyDonationPatch();await applyHealthProjectionPatch();await applyHealthHistoryPatch();await applyHealthCompensationPatch();await applyHealthPiPatch();byId('gateError').textContent='';showProfileGate(activeUser);
+  key=candidate;html=source;byId('password').value='';await migrate();await applyReferencePatch();await applyInsurancePatch();await applyVenturePatch();await applyInclusionPatch();await applyDonationPatch();await applyHealthProjectionPatch();await applyHealthHistoryPatch();await applyHealthCompensationPatch();await applyHealthPiPatch();byId('gateError').textContent='';
+  try{if(!await resumeProfileSession())showProfileGate(activeUser);}
+  catch(error){showProfileGate(activeUser);}
  }
  async function resumeLogin(){
   byId('unlock').disabled=true;
@@ -217,7 +244,7 @@ function withForecastTab(source){
  });
  async function lock(){
   if(!key)return;
-  try{await loginKeyStore('delete');}catch(error){byId('vaultStatus').textContent='로그아웃 실패 · 다시 시도해 주세요';return;}
+  try{await clearProfileSession();await loginKeyStore('delete');}catch(error){byId('vaultStatus').textContent='로그아웃 실패 · 다시 시도해 주세요';return;}
   try{await save();}catch(error){return;}
   if(frame){frame.removeAttribute('srcdoc');frame.src='about:blank';}
   key=null;html='';token='';state={values:{},profiles:{},pinVerifiers:{},activeUser:'youngsun',legacyBackups:[],referenceRevision:''};activeUser='youngsun';frame=null;
@@ -227,6 +254,7 @@ function withForecastTab(source){
  async function switchUser(next){
   if(!key||switchingUser||!['youngsun','heeseok'].includes(next)||next===activeUser){updateUserSelect();return;}
   switchingUser=true;
+  try{await clearProfileSession();}catch(error){/* Login is still required on user change. */}
   const picker=byId('psUserSelect');if(picker)picker.disabled=true;
   showProfileGate(next);
   try{
@@ -308,10 +336,10 @@ function withForecastTab(source){
    const masterVerified=await checkMasterPin(pin);
    if(!masterVerified&&!await checkPin(pinTarget,pin)){pinAttempts++;if(pinAttempts>=5){pinBlockedUntil=Date.now()+30000;pinAttempts=0;}byId('profileError').textContent='비밀번호가 틀렸습니다.';return;}
    pinAttempts=0;pinBlockedUntil=0;activeUser=pinTarget;state.activeUser=activeUser;await save();
-   if(masterVerified)mount();
+   if(masterVerified){mount();try{await rememberProfileSession(activeUser,true);}catch(error){byId('vaultStatus').textContent='자동 로그인 저장 불가 · 브라우저 저장소 확인';}}
    else if(state.tempPins?.[activeUser]){showProfileGate(activeUser,'change');byId('profileIntro').textContent='임시 비밀번호로 접속했습니다. 새 비밀번호를 설정해야 이용할 수 있습니다.';}
    else if(mustEnroll(activeUser)){showProfileGate(activeUser,'setup');}
-   else mount();
+   else {mount();try{await rememberProfileSession(activeUser,false);}catch(error){byId('vaultStatus').textContent='자동 로그인 저장 불가 · 브라우저 저장소 확인';}}
   }catch(err){byId('profileError').textContent='비밀번호 확인 실패';}
  });
  byId('profileChangeForm').addEventListener('submit',async e=>{
@@ -320,7 +348,7 @@ function withForecastTab(source){
   if(!/^[0-9]{4,12}$/.test(next)||next!==confirm){byId('profileChangeError').textContent='숫자 4~12자리로 입력하고 확인값을 일치시켜 주세요.';return;}
   try{
    if(!await checkPin(activeUser,old)){pinAttempts++;if(pinAttempts>=5){pinBlockedUntil=Date.now()+30000;pinAttempts=0;}byId('profileChangeError').textContent='현재 비밀번호가 틀렸습니다.';return;}
-   state.pinVerifiers[activeUser]=await createPinHash(next);const wasTemporary=!!state.tempPins?.[activeUser];if(state.tempPins)delete state.tempPins[activeUser];pinAttempts=0;await save();if(wasTemporary)mount();else showProfileGate(activeUser);
+   state.pinVerifiers[activeUser]=await createPinHash(next);const wasTemporary=!!state.tempPins?.[activeUser];if(state.tempPins)delete state.tempPins[activeUser];pinAttempts=0;await save();try{await clearProfileSession();}catch(error){}if(wasTemporary)mount();else showProfileGate(activeUser);
   }catch(err){byId('profileChangeError').textContent='변경 저장 실패';}
  });
  byId('changeUserPin').addEventListener('click',()=>showProfileGate(activeUser,'change'));
@@ -393,7 +421,7 @@ function withForecastTab(source){
    state.emailRecovery=state.emailRecovery||{};
    state.emailRecovery[pinTarget]={email:emailState.setup.email,verified:true,verifiedAt:new Date().toISOString(),enrollmentVersion:pinTarget==='youngsun'?YOUNGSUN_ENROLLMENT_VERSION:'heeseok-original'};
    activeUser=pinTarget;state.activeUser=activeUser;
-   await save();emailState.setup.verified=false;mount();
+   await save();emailState.setup.verified=false;mount();try{await rememberProfileSession(activeUser,false);}catch(error){byId('vaultStatus').textContent='자동 로그인 저장 불가 · 브라우저 저장소 확인';}
   }catch(e){msg.textContent=e.message;}
  });
  byId('profileForgot').addEventListener('click',()=>{
@@ -414,6 +442,7 @@ function withForecastTab(source){
    state.tempPins=state.tempPins||{};
    state.tempPins[pinTarget]={expiresAt:Date.now()+10*60*1000};
    await save();
+   try{await clearProfileSession();}catch(error){}
    emailState.recovery.verified=false;
    showProfileGate(pinTarget);
    byId('profileError').textContent='임시 비밀번호: '+temp+' (10분 유효). 복사 후 로그인해 새 비밀번호를 설정하세요.';
@@ -430,7 +459,7 @@ function withForecastTab(source){
  byId('restoreFile').addEventListener('change',async()=>{
   const file=byId('restoreFile').files[0];if(!file||!key)return;
   try{const envelope=JSON.parse(await file.text());if(envelope.id!==config.id)throw new Error('other-vault');const restored=await decodeStoredState(envelope,key);if(!restored.values||typeof restored.values!=='object')throw new Error('format');if(!confirm('현재 입력값을 이 백업의 입력값으로 바꿀까요?'))return;
-   state.legacyBackups.push({time:new Date().toISOString(),values:state.values,profiles:state.profiles});state.values=cleanValues(restored.values);state.profiles=cleanProfiles(restored.profiles);state.pinVerifiers=restored.pinVerifiers&&typeof restored.pinVerifiers==='object'?restored.pinVerifiers:{};state.emailRecovery=restored.emailRecovery&&typeof restored.emailRecovery==='object'?restored.emailRecovery:{};state.tempPins=restored.tempPins&&typeof restored.tempPins==='object'?restored.tempPins:{};activeUser=restored.activeUser==='heeseok'?'heeseok':'youngsun';state.activeUser=activeUser;state.referenceRevision=String(restored.referenceRevision||'');await applyReferencePatch();await applyInsurancePatch();await applyVenturePatch();await applyInclusionPatch();await applyDonationPatch();await applyHealthProjectionPatch();await applyHealthHistoryPatch();await applyHealthCompensationPatch();await applyHealthPiPatch();await save();showProfileGate(activeUser);
+   state.legacyBackups.push({time:new Date().toISOString(),values:state.values,profiles:state.profiles});state.values=cleanValues(restored.values);state.profiles=cleanProfiles(restored.profiles);state.pinVerifiers=restored.pinVerifiers&&typeof restored.pinVerifiers==='object'?restored.pinVerifiers:{};state.emailRecovery=restored.emailRecovery&&typeof restored.emailRecovery==='object'?restored.emailRecovery:{};state.tempPins=restored.tempPins&&typeof restored.tempPins==='object'?restored.tempPins:{};activeUser=restored.activeUser==='heeseok'?'heeseok':'youngsun';state.activeUser=activeUser;state.referenceRevision=String(restored.referenceRevision||'');await applyReferencePatch();await applyInsurancePatch();await applyVenturePatch();await applyInclusionPatch();await applyDonationPatch();await applyHealthProjectionPatch();await applyHealthHistoryPatch();await applyHealthCompensationPatch();await applyHealthPiPatch();await save();try{await clearProfileSession();}catch(error){}showProfileGate(activeUser);
   }catch(error){alert('이 계산기의 올바른 암호화 백업인지 확인해 주세요. 현재 입력값은 유지됩니다.');}
   finally{byId('restoreFile').value='';}
  });
