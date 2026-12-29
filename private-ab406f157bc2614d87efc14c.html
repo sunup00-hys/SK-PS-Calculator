@@ -170,6 +170,12 @@ function withForecastTab(source){
  const tag='<scr'+'ipt>'+js+'</scr'+'ipt>';
  return source.replace(/<\/body>/i,()=>tag+'</body>');
 }
+ function withFinal2026Payroll(source){
+   if(activeUser!=='youngsun')return source;
+   const corrected=source.replace(/2026년\s*예상\s*총급여/g,'2026년 확정 총급여').replace(/2026년\s*미리\s*낸\s*세금\s*합계/g,'2026년 12월까지 기납부 세금 합계');
+   const js="(()=>{ 'use strict';\nconst fix=()=>{\n for(const el of document.querySelectorAll('label,span,th,p,strong,div')){\n  if(el.children.length)continue;\n  const t=el.textContent||'';\n  if(/2026년\\s*예상\\s*총급여/.test(t))el.textContent=t.replace(/2026년\\s*예상\\s*총급여/g,'2026년 확정 총급여');\n  else if(/2026년\\s*미리\\s*낸\\s*세금\\s*합계/.test(t))el.textContent=t.replace(/2026년\\s*미리\\s*낸\\s*세금\\s*합계/g,'2026년 12월까지 기납부 세금 합계');\n }\n};\nif(document.readyState==='loading')document.addEventListener('DOMContentLoaded',fix,{once:true});else fix();\nconst observer=new MutationObserver(fix);\nobserver.observe(document.documentElement,{childList:true,subtree:true,characterData:true});\n})();";
+   return corrected.replace(/<\/body>/i,()=>'<scr'+'ipt>'+js+'</scr'+'ipt></body>');
+ }
  function withHealthInsuranceAnnualPeriod(source){
   const corrected=source.replace(/11\s*월\s*까지\s*건강보험료\s*누계/g,'12월까지 건강보험료 누계');
   const js="(()=>{\n'use strict';\nconst fix=()=>{\n const match=/11\\s*월\\s*까지\\s*건강보험료\\s*누계/g;\n for(const el of document.querySelectorAll('label,th,dt,span,p,div,strong')){\n  if(el.children.length>0)continue;\n  if(!el.textContent||!match.test(el.textContent)){match.lastIndex=0;continue;}\n  match.lastIndex=0;\n  el.textContent=el.textContent.replace(match,'12월까지 건강보험료 누계');\n }\n};\nif(document.readyState==='loading')document.addEventListener('DOMContentLoaded',fix,{once:true});else fix();\nconst observer=new MutationObserver(()=>{fix()});\nobserver.observe(document.documentElement,{subtree:true,childList:true,characterData:true});\n})();";
@@ -180,7 +186,7 @@ function withForecastTab(source){
   token=to64(crypto.getRandomValues(new Uint8Array(24)));
   const initial=JSON.stringify({token,values:profileValues()}).replace(/</g,'\\u003c').replace(/\u2028/g,'\\u2028').replace(/\u2029/g,'\\u2029');
   const bridge=`<script>(function(){const seed=${initial};const values=new Map(Object.entries(seed.values));const send=()=>parent.postMessage({type:'ps-vault-save',token:seed.token,values:Object.fromEntries(values)},'*');const storage={getItem:key=>values.has(String(key))?values.get(String(key)):null,setItem:(key,value)=>{key=String(key);if(!key.startsWith('hynix_ps_'))return;values.set(key,String(value));send();},removeItem:key=>{values.delete(String(key));send();},clear:()=>{values.clear();send();},key:index=>[...values.keys()][index]??null,get length(){return values.size;}};Object.defineProperty(window,'localStorage',{value:storage});let last=0;for(const name of ['keydown','pointerdown','input','touchstart'])document.addEventListener(name,()=>{const now=Date.now();if(now-last>1000){last=now;parent.postMessage({type:'ps-vault-activity',token:seed.token},'*');}},{passive:true});})();<\/script>`;
-  frame=byId('app');frame.srcdoc=withHealthInsuranceAnnualPeriod(withDcTaxComparison(withForecastAnalysis(withProfitScenarios(withForecastTab(withCompactMobileStyle(html.replace(/<head([^>]*)>/i,(match)=>match+bridge)))))));
+  frame=byId('app');frame.srcdoc=withFinal2026Payroll(withHealthInsuranceAnnualPeriod(withDcTaxComparison(withForecastAnalysis(withProfitScenarios(withForecastTab(withCompactMobileStyle(html.replace(/<head([^>]*)>/i,(match)=>match+bridge))))))));
   byId('gate').hidden=true;byId('workspace').hidden=false;byId('profileGate').hidden=true;byId('app').hidden=false;updateUserSelect();document.title='PS 계산기 · '+(activeUser==='heeseok'?'희석':'영선');
  }
  const loginDbName='ps-calculator-login-v1';
